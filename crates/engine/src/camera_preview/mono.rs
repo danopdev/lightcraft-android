@@ -137,7 +137,7 @@ pub(super) fn fit_dark_tone(sensor: &Rgb32f, reference: &Rgb32f, clipped: &[bool
             return None;
         }
         let look = fit_tone_only_pairs(sensor, reference, &None, edge_limit, &pairs, true, &bright)?;
-        let (tone, neutral) = (ToneMap::camera(&look.tone, 0.0, 0.0), ToneMap::new(0.0, 0.0, 0.0));
+        let (tone, neutral) = (ToneMap::camera(&look.tone, 0.0, 0.0, 0.0), ToneMap::new(0.0, 0.0, 0.0));
         for ((input, target), clipped) in sensor.data.iter().zip(&reference.data).zip(clipped) {
             if *clipped {
                 let target = luma(target.map(f64::from));
@@ -188,7 +188,7 @@ fn fit_tone_only_pairs(
     if !highlights_hold(&look.tone, highlights, coloured) {
         return None;
     }
-    let (tone, neutral) = (ToneMap::camera(&look.tone, 0.0, 0.0), ToneMap::new(0.0, 0.0, 0.0));
+    let (tone, neutral) = (ToneMap::camera(&look.tone, 0.0, 0.0, 0.0), ToneMap::new(0.0, 0.0, 0.0));
     let encoded = |v: f64| v.max(0.0).powf(1.0 / 2.2);
     let (mut before, mut after, mut before_encoded, mut after_encoded, mut samples) = (0.0, 0.0, 0.0, 0.0, 0);
     for (x, target) in pairs.iter().step_by(3) {

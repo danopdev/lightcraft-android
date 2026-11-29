@@ -4,6 +4,8 @@ LightCraft on phones: the engine (`crates/engine` and everything below it) as a 
 touch UI written in Jetpack Compose. It is a fourth frontend next to the desktop app, the CLI/MCP
 server and the web build, and like them it drives the engine through commands
 (`develop.set`, `photo.rate`, `edit.undo`…) and render jobs. Nothing of the egui UI is used.
+The engine is based on LightCraft 0.22.0 and uses its rendering; photos edited with this Android
+fork's earlier custom rendering may look different.
 
 Status: alpha, like the rest of LightCraft. You can browse the library (views, albums, filters,
 sorting, search, a justified or square grid), import photos (JPEG, PNG, TIFF, WebP, DNG and the
@@ -80,12 +82,17 @@ rebuilds only what changed. Gradle finds `cargo` in `~/.cargo/bin` (or `$CARGO`)
   camera app write a photo into the app's cache (`res/xml/file_paths.xml`, a `FileProvider`),
   which is then moved in the same way. Raw files that the photo picker doesn't list come in from
   Files: the folder at the end of more › Add photos.
-- **AI masks** currently support only SAM 3, which runs locally on the CPU. In Masking, choose Object or Describe and import the
+- **AI masks** currently support only SAM 3. It runs locally and attempts to use the GPU when GPU
+  rendering is enabled, falling back to the CPU if the GPU is unavailable or reports a failure. Turn
+  off "Render with the GPU" in Preferences to force CPU inference. A driver crash or an Android
+  out-of-memory kill cannot be caught by the fallback. The Android GPU backend has not yet been
+  validated on phones. In Masking, choose Object or Describe and import the
   official checkpoint as a ZIP or select `model.safetensors`, `vocab.json` and `merges.txt`
   together. The archive must contain those files either at its root or in one enclosing folder.
   LightCraft verifies the checkpoint's size and SHA-256, installs only those files into the app's private
   `files/models/ai-mask/` folder, and never bundles or uploads the weights. The model is about 3.4 GB
-  and inference can use several GB of memory; SAM 3 is under Meta's [SAM License](../../docs/ai-masks.md).
+  and inference can use several GB of memory; CPU attention is tiled to limit temporary memory.
+  Performance and available memory vary by device. SAM 3 is under Meta's [SAM License](../../docs/ai-masks.md).
 - **Export** renders and encodes in the engine (`export`, the `app.export` options) and the app
   writes the bytes into `Pictures/LightCraft` through MediaStore (no storage permission needed).
   A share goes from the app's cache through its `FileProvider` instead (`PhotoFiles.shareable`), so

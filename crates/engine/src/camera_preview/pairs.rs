@@ -322,7 +322,7 @@ fn fit_pairs_on(
         if let Some(tone) = fit_chroma(&bright, &look) {
             look.tone = tone;
         }
-        let tone = ToneMap::camera(&look.tone, 0.0, 0.0);
+        let tone = ToneMap::camera(&look.tone, 0.0, 0.0, 0.0);
         if !highlights_hold(&look.tone, highlights, colour) {
             continue;
         }
@@ -467,7 +467,7 @@ fn fit_partial_on(sensor: &Rgb32f, reference: &Rgb32f, edge_limit: Option<f32>, 
     if let Some(tone) = fit_chroma(&bright, &look) {
         look.tone = tone;
     }
-    let (tone, neutral) = (ToneMap::camera(&look.tone, 0.0, 0.0), ToneMap::new(0.0, 0.0, 0.0));
+    let (tone, neutral) = (ToneMap::camera(&look.tone, 0.0, 0.0, 0.0), ToneMap::new(0.0, 0.0, 0.0));
     if !highlights_hold(&look.tone, highlights, |x| matrix.apply(x)) {
         return None;
     }

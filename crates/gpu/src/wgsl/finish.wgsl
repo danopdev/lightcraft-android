@@ -19,127 +19,6 @@ fn tone_apply(y: f32) -> f32 {
     return v;
 }
 
-// `lightcraft_pipeline::tone::RangeGain::at`: the gain of a rendered photo's Whites − / Blacks + for scene
-// luminance `y`, from its table at `RANGE_OFF` in `aux`.
-fn range_gain(y: f32) -> f32 {
-    var ev = TONE_MIN_EV;
-    if (y > 0.0) {
-        ev = log2(y / GREY);
-    }
-    let f = clamp((ev - TONE_MIN_EV) / (TONE_MAX_EV - TONE_MIN_EV), 0.0, 1.0) * f32(TONE_N - 1u);
-    let i = min(u32(f), TONE_N - 2u);
-    let t = f - f32(i);
-    let o = pu(F_RANGE_OFF);
-    return aux[o + i] + (aux[o + i + 1u] - aux[o + i]) * t;
-}
-
-// `lightcraft_pipeline::finish::surround_at`: Clarity's wide surround of the whole frame (`SURR_W × SURR_H` at
-// `SURR_OFF` in aux) at output position (x, y) of the whole frame (`VIEW`'s size), bilinear.
-fn surround_at(x: f32, y: f32) -> f32 {
-    let gw = max(pu(F_SURR_W), 1u);
-    let gh = max(pu(F_SURR_H), 1u);
-    let gx = clamp(x / pf(F_VIEW + 2u) * f32(gw) - 0.5, 0.0, f32(gw - 1u));
-    let gy = clamp(y / pf(F_VIEW + 3u) * f32(gh) - 0.5, 0.0, f32(gh - 1u));
-    let x0 = u32(gx);
-    let y0 = u32(gy);
-    let x1 = min(x0 + 1u, gw - 1u);
-    let y1 = min(y0 + 1u, gh - 1u);
-    let o = pu(F_SURR_OFF);
-    let top = mix(aux[o + y0 * gw + x0], aux[o + y0 * gw + x1], gx - f32(x0));
-    let bottom = mix(aux[o + y1 * gw + x0], aux[o + y1 * gw + x1], gx - f32(x0));
-    return mix(top, bottom, gy - f32(y0));
-}
-
-// `lightcraft_pipeline::tone::wide`: linear Rec.2020 → the wide space (`off` 0) or back (`off` 9).
-fn wide_m(off: u32, c: vec3<f32>) -> vec3<f32> {
-    let o = F_WIDE + off;
-    let m = array<vec3<f32>, 3>(
-        vec3<f32>(pf(o), pf(o + 1u), pf(o + 2u)),
-        vec3<f32>(pf(o + 3u), pf(o + 4u), pf(o + 5u)),
-        vec3<f32>(pf(o + 6u), pf(o + 7u), pf(o + 8u)),
-    );
-    return mul3(m, c);
-}
-
-// `lightcraft_pipeline::tone::display_sliders`: Whites `w` and Blacks `b` (−1…1) on a display-linear value,
-// rolling off towards `peak` (1: SDR).
-fn display_sliders(y: f32, w: f32, b: f32, peak: f32) -> f32 {
-    if (y <= 0.0) {
-        return 0.0;
-    }
-    var p = pow(y, 1.0 / 2.2);
-    if (b < 0.0) {
-        let bp = 0.2078 * pow(-b, 2.2152);
-        let v = (p - bp) / (1.0 - bp);
-        let s = 0.5 * (v + sqrt(v * v + 0.0004)) - 0.01;
-        let s1 = 0.5 * (1.0 + sqrt(1.0004)) - 0.01;
-        p = max(s / s1, 0.0);
-    } else if (b > 0.0) {
-        let q = min(p, 1.0);
-        p += 0.535 * b * q * (1.0 - q) * (1.0 - q);
-    }
-    if (w > 0.0) {
-        p *= 1.0 + 0.4469 * w * sstep(0.0209, 0.4361, p);
-    } else if (w < 0.0) {
-        p *= 1.0 + 0.0982 * w * sstep(0.2, 0.6, p);
-    }
-    var o = pow(max(p, 0.0), 2.2);
-    if (peak > 1.0 && o > 0.95) {
-        let r = peak - 0.95;
-        o = 0.95 + r * (1.0 - exp(-(o - 0.95) / r));
-    } else if (o > 0.95 && (w != 0.0 || b != 0.0)) {
-        let e = min(o - 0.95, 0.1);
-        o = 0.95 + e - e * e / 0.2;
-    }
-    return clamp(o, 0.0, peak);
-}
-
-// `lightcraft_pipeline::finish::local_whites_blacks`: a mask's Whites and Blacks on the display-linear `d`.
-fn local_whites_blacks(d0: vec3<f32>, w: f32, b: f32) -> vec3<f32> {
-    let peak = pf(F_PEAK);
-    var d = d0;
-    var wc = 0.0;
-    var bc = 0.0;
-    if (pu(F_PER_CHANNEL) != 0u) {
-        wc = max(w, 0.0);
-        bc = min(b, 0.0);
-    }
-    let wl = w - wc;
-    let bl = b - bc;
-    if (wc != 0.0 || bc != 0.0) {
-        let v = wide_m(0u, d);
-        var r = v;
-        if (v.x > 0.0) { r.x = display_sliders(v.x, wc, bc, peak); }
-        if (v.y > 0.0) { r.y = display_sliders(v.y, wc, bc, peak); }
-        if (v.z > 0.0) { r.z = display_sliders(v.z, wc, bc, peak); }
-        d = wide_m(9u, r);
-    }
-    if (wl != 0.0 || bl != 0.0) {
-        let o = lum2020(d);
-        if (o > 1e-9) {
-            d = d * (display_sliders(o, wl, bl, peak) / o);
-        }
-    }
-    return d;
-}
-
-// `lightcraft_pipeline::tone::contrast_ev` on one scene-linear channel.
-fn contrast_px(c: f32, v: f32) -> f32 {
-    if (v <= 0.0) {
-        return v;
-    }
-    var p = vec4<f32>(0.615, 0.439, 1.167, 0.399);
-    if (c > 0.0) {
-        p = vec4<f32>(0.654, 0.658, 3.137, 0.664);
-    }
-    let x = log2(v / GREY) - p.x;
-    var reach = p.w;
-    if (x < 0.0) {
-        reach = p.z;
-    }
-    return v * exp2(c * reach * tanh(p.y * x / reach));
-}
-
 // The camera chroma curve follows the tone LUT in `aux` (`ToneMap::chroma_scale`).
 fn chroma_scale(o: f32) -> f32 {
     let f = clamp(o, 0.0, 1.0) * f32(CHROMA_N - 1u);
@@ -294,37 +173,10 @@ fn point_color(k: u32, lch: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(l, c, h);
 }
 
-// `colorops::vibrance`.
-fn vibrance_wide(rgb: vec3<f32>, v: f32) -> vec3<f32> {
-    let lab = oklab(rgb);
-    let c = sqrt(lab.y * lab.y + lab.z * lab.z);
-    var k = 0.8;
-    var cmax = 1.0;
-    var p = 1.0;
-    var skin = 1.0;
-    if (v > 0.0) {
-        k = 1.0;
-        cmax = 0.4;
-        p = 2.0;
-        let q = wrap_angle(atan2(lab.z, lab.y) - pf(F_SKIN)) / 0.35;
-        skin = 1.0 - 0.6 * exp(-(q * q));
-    }
-    let w = pow(1.0 - clamp(c / cmax, 0.0, 1.0), p);
-    let f = max(1.0 + v * k * w * skin, 0.0);
-    let x = wide_m(0u, rgb);
-    let m = (x.x + x.y + x.z) / 3.0;
-    return wide_m(9u, vec3<f32>(m) + (x - vec3<f32>(m)) * f);
-}
-
 // `ColorOps::apply`.
-fn color_ops(rgb0: vec3<f32>, local_sat: f32, local_hue: f32) -> vec3<f32> {
+fn color_ops(rgb: vec3<f32>, local_sat: f32, local_hue: f32) -> vec3<f32> {
     if (pu(F_OPS_IDENTITY) != 0u && local_sat == 0.0 && local_hue == 0.0) {
-        return rgb0;
-    }
-    var rgb = rgb0;
-    let vib = pf(F_VIBRANCE);
-    if (vib != 0.0) {
-        rgb = vibrance_wide(rgb0, vib);
+        return rgb;
     }
     let lab0 = oklab(rgb);
     var l = lab0.x;
@@ -352,6 +204,16 @@ fn color_ops(rgb0: vec3<f32>, local_sat: f32, local_hue: f32) -> vec3<f32> {
         l = r.x;
         c = r.y;
         h = r.z;
+    }
+    let vib = pf(F_VIBRANCE);
+    if (vib != 0.0) {
+        let low = 1.0 - clamp(c / 0.22, 0.0, 1.0);
+        var skin = 1.0;
+        if (vib > 0.0) {
+            let q = wrap_angle(h - pf(F_SKIN)) / 0.35;
+            skin = 1.0 - 0.6 * exp(-(q * q));
+        }
+        c *= max(1.0 + vib * low * low * skin * 1.2, 0.0);
     }
     let sat = pf(F_SATURATION);
     if (sat != 0.0 || local_sat != 0.0) {
@@ -602,10 +464,13 @@ fn gamut_scale(r: vec3<f32>, luma: vec3<f32>, top: f32) -> f32 {
     return tg;
 }
 
-// ... and `r` brought into 0..`top` as `finish::gamut_map_to` does: each channel clipped (the scale only
-// feeds the warnings).
+// ... and `r` scaled by it.
 fn gamut_apply(r: vec3<f32>, luma: vec3<f32>, tg: f32, top: f32) -> vec3<f32> {
-    return clamp(r, vec3<f32>(0.0), vec3<f32>(top));
+    if (tg < 1.0) {
+        let yy = clamp(dot(luma, r), 0.0, top);
+        return yy + (r - yy) * tg;
+    }
+    return r;
 }
 
 @compute @workgroup_size(16, 16)
@@ -689,9 +554,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         let cmin = min(c.x, min(c.y, c.z));
         let d = clamp(min(select(0.0, dark[i] / pf(F_AIR_PRE), pf(F_AIR_PRE) > 0.0), select(0.0, cmin / air, air > 0.0)), 0.0, 1.0);
         if (dz > 0.0) {
-            // held to the pixel's own darkest channel, as the CPU's (strength `DEHAZE_STRENGTH`)
-            let own = clamp(min(c.x, min(c.y, c.z)) / max(air, 1e-6), 0.0, 1.0);
-            let t = max(1.0 - pf(F_DEHAZE_K) * min(dz, 1.0) * min(d, own), 0.12);
+            let t = max(1.0 - 0.95 * min(dz, 1.0) * d, 0.12);
             c = max((c - air * (1.0 - t)) / t, vec3<f32>(0.0));
         } else {
             let k = min(-dz, 1.0) * 0.7 * (0.35 + 0.65 * d);
@@ -721,31 +584,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let hh = pf(F_HL) + lt[4];
     let ss = pf(F_SH) + lt[5];
     if (hh != 0.0 || ss != 0.0) {
-        // fitted to the photo (`finish::hs_adapt`): strength and shift of highlights, then shadows
-        let bs = base - pf(F_HS_ADAPT + 3u);
-        let bh = base - pf(F_HS_ADAPT + 1u);
-        let ws = 2.01 * (1.0 - sstep(-4.46, 1.66, bs)) + 0.49 * (1.0 - sstep(-6.0, 8.48, bs));
-        let wh = 0.436 * sstep(-7.6, 0.8, bh) + 0.878 * sstep(0.2, 2.8, bh);
-        delta += ss * pf(F_HS_ADAPT + 2u) * ws + hh * pf(F_HS_ADAPT) * wh;
+        let ws = 1.0 - sstep(-4.8, 0.3, base);
+        let wh = sstep(-1.0, 2.8, base);
+        delta += ss * 1.7 * ws * sqrt(ws) + hh * 1.7 * wh;
+    }
+    if (lt[6] != 0.0) {
+        delta += lt[6] * 0.8 * sstep(0.5, 3.0, l1);
+    }
+    if (lt[7] != 0.0) {
+        delta += lt[7] * 0.8 * (1.0 - sstep(-6.0, -1.5, l1));
+    }
+    if (lt[3] != 0.0) {
+        delta += lt[3] * 0.14 * clamp(l1, -6.0, 4.0);
     }
     let cl = pf(F_CLAR) + lt[9];
     if (cl != 0.0 && pu(F_HAS_CLAR) != 0u) {
         let det = clamp(l_pre - clar[i], -2.5, 2.5);
         let q = base / 3.2;
         let mid = exp(-(q * q));
-        // Clarity +: a finer detail boost and a local contrast against the frame's wide surround that
-        // leaves the highlights alone; Clarity − only softens the detail (`finish.rs`)
-        var fine = 0.85;
-        if (cl > 0.0) {
-            fine = 0.6;
-        }
-        delta += cl * fine * det * (0.35 + 0.65 * mid);
-        if (cl > 0.0 && pu(F_SURR) != 0u) {
-            let around = surround_at(pf(F_VIEW) + f32(x) + 0.5, pf(F_VIEW + 1u) + f32(y) + 0.5);
-            // (-12: `local::SURROUND_FLOOR`)
-            let wide = clamp(max(l_pre, -12.0) - around, -2.0, 2.0);
-            delta += cl * 0.7 * wide * (1.0 - sstep(-2.0, 1.0, l0));
-        }
+        delta += cl * 0.85 * det * (0.35 + 0.65 * mid);
     }
     let tx = pf(F_TEX) + lt[8];
     if (tx != 0.0 && pu(F_HAS_TEX) != 0u) {
@@ -785,52 +642,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         c = calibrate(c);
     }
 
-    // --- contrast, per channel of the wide space in scene EV
-    // (a mask's after the photo's, on the same curve: #26)
-    let con = pf(F_CON);
-    let l_con = lt[3];
-    if (con != 0.0 || l_con != 0.0) {
-        var w = wide_m(0u, c);
-        if (con != 0.0) {
-            w = vec3<f32>(contrast_px(con, w.x), contrast_px(con, w.y), contrast_px(con, w.z));
-        }
-        if (l_con != 0.0) {
-            w = vec3<f32>(contrast_px(l_con, w.x), contrast_px(l_con, w.y), contrast_px(l_con, w.z));
-        }
-        c = wide_m(9u, w);
-    }
-
-    // --- a rendered photo's Whites − / Blacks +: an exposure by the pixel's brightness
-    if (pu(F_RANGE) != 0u) {
-        c = c * range_gain(lum2020(c));
-    }
-
-    // --- tone map: on each channel of the wide space for a rendered photo, on luminance with the
-    // camera's chroma curve otherwise; highlight desaturation
+    // --- tone map on luminance, highlight desaturation
+    let yl = lum2020(c);
+    let o = tone_apply(yl);
     var d = vec3<f32>(0.0);
-    var o = 0.0;
-    if (pu(F_PER_CHANNEL) != 0u) {
-        let w = wide_m(0u, c);
-        d = wide_m(9u, vec3<f32>(tone_apply(w.x), tone_apply(w.y), tone_apply(w.z)));
-        o = lum2020(d);
-    } else {
-        let yl = lum2020(c);
-        o = tone_apply(yl);
-        if (yl > 1e-9) {
-            d = c * o / yl;
-        }
-        let k = chroma_scale(o);
-        if (k != 1.0) {
-            d = vec3<f32>(o) + (d - vec3<f32>(o)) * k;
-        }
+    if (yl > 1e-9) {
+        d = c * o / yl;
     }
-    // --- a mask's Whites and Blacks (`finish::local_whites_blacks`, #26)
-    if (lt[6] != 0.0 || lt[7] != 0.0) {
-        d = local_whites_blacks(d, lt[6], lt[7]);
-        o = lum2020(d);
+    let k = chroma_scale(o);
+    if (k != 1.0) {
+        d = vec3<f32>(o) + (d - vec3<f32>(o)) * k;
     }
     let mx = max(d.x, max(d.y, d.z));
-    if (mx > peak && pu(F_PER_CHANNEL) == 0u) {
+    if (mx > peak) {
         let t = clamp((mx - peak) / max(mx - o, 1e-6), 0.0, 1.0);
         d = d + (o - d) * t;
     }
@@ -850,14 +674,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // --- vignette (display linear, post-crop)
     if (pu(F_VIG) != 0u) {
         // the vignette belongs to the whole output frame, not to the window being drawn
-        let fw = pf(F_VIEW + 2u);
-        let fh = pf(F_VIEW + 3u);
+        let fw = pf(F_VIG_VIEW + 2u);
+        let fh = pf(F_VIG_VIEW + 3u);
         let aspect = fw / fh;
         let amount = pf(F_VIG_AMOUNT);
         let mixa = pf(F_VIG_ASPECT_MIX);
         let power = pf(F_VIG_POWER);
-        let u = (pf(F_VIEW) + f32(x) + 0.5) / fw * 2.0 - 1.0;
-        let vv = (pf(F_VIEW + 1u) + f32(y) + 0.5) / fh * 2.0 - 1.0;
+        let u = (pf(F_VIG_VIEW) + f32(x) + 0.5) / fw * 2.0 - 1.0;
+        let vv = (pf(F_VIG_VIEW + 1u) + f32(y) + 0.5) / fh * 2.0 - 1.0;
         let sx = 1.0 + (aspect - 1.0) * mixa;
         let sy = 1.0 + (1.0 / aspect - 1.0) * mixa;
         let ax = abs(u * max(sx, 1.0) / max(sx, sy));
@@ -887,8 +711,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    // --- gamut map to the output space (clip each channel); soft proofing maps into the proof
-    // space first and shows that in the output space
+    // --- gamut map to the output space (desaturate towards luminance until in range);
+    // soft proofing maps into the proof space first and shows that in the output space
     // (warn: 0 none, 1 destination gamut, 2 display gamut)
     var warn = 0u;
     var r: vec3<f32>;
@@ -971,8 +795,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
         return;
     }
     e = vec3<f32>(out_encode(e.x), out_encode(e.y), out_encode(e.z));
-    let abs_x = u32(pf(F_VIEW)) + x;
-    let abs_y = u32(pf(F_VIEW + 1u)) + y;
+    let abs_x = u32(pf(F_VIG_VIEW)) + x;
+    let abs_y = u32(pf(F_VIG_VIEW + 1u)) + y;
     let dither = (BAYER_8X8[(abs_y & 7u) * 8u + (abs_x & 7u)] + 0.5) / 64.0;
     out[i] = enc8(e.x, dither) | (enc8(e.y, dither) << 8u) | (enc8(e.z, dither) << 16u) | (255u << 24u);
 }

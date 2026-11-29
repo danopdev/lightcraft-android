@@ -82,7 +82,7 @@ pub(super) fn highlights_hold(tone: &CameraTone, check: &HighlightCheck, colour:
     }
     // the curve as the photo will get it
     let used = if check.dro { dro_off(tone) } else { *tone };
-    let (map, neutral) = (ToneMap::camera(&used, 0.0, 0.0), ToneMap::new(0.0, 0.0, 0.0));
+    let (map, neutral) = (ToneMap::camera(&used, 0.0, 0.0, 0.0), ToneMap::new(0.0, 0.0, 0.0));
     let (mut look, mut fallback) = (0.0, 0.0);
     for (x, target) in &check.pairs {
         let (rendered, base) = (displayed(colour(*x), &map), displayed(*x, &neutral));

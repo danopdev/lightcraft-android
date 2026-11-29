@@ -27,24 +27,11 @@ const FIELDS: &[(&str, usize)] = &[
     ("EV", 1),
     ("AIR", 1),
     ("AIR_PRE", 1),
-    ("CON", 1),
-    ("PER_CHANNEL", 1),
-    // a rendered photo's Whites − / Blacks + gain (`RangeGain`): on, and its table's offset in aux
-    ("RANGE", 1),
-    ("RANGE_OFF", 1),
-    // Clarity's wide surround of the whole frame (`local::frame_surround`): on, its offset in aux and its size
-    ("SURR", 1),
-    ("SURR_OFF", 1),
-    ("SURR_W", 1),
-    ("SURR_H", 1),
-    ("WIDE", 18),
     ("HL", 1),
     ("SH", 1),
-    ("HS_ADAPT", 4),
     ("CLAR", 1),
     ("TEX", 1),
     ("DEHAZE", 1),
-    ("DEHAZE_K", 1),
     ("SHARPEN", 1),
     ("SHARPEN_MASK", 1),
     ("SHARPEN_LIMIT", 1),
@@ -81,9 +68,8 @@ const FIELDS: &[(&str, usize)] = &[
     ("VIG_POWER", 1),
     ("VIG_HL", 1),
     ("VIG_STYLE", 1),
-    // the window's offset in the whole output and the whole output's size (pixels): the frame of the vignette and
-    // of Clarity's surround
-    ("VIEW", 4),
+    // the window's offset in the whole output and the whole output's size (pixels)
+    ("VIG_VIEW", 4),
     ("GRAIN", 1),
     // 0 = value noise (processes V1 to V6: GRAIN_AMT, GRAIN_SC, GRAIN_ROUGH), 1 = crystal layers (V7)
     ("GRAIN_MODEL", 1),
@@ -198,7 +184,7 @@ pub struct Present {
 }
 
 /// The `finish` kernel's parameter block and auxiliary table (tone LUT | chroma curve | sRGB LUT | curve LUTs |
-/// mask terms | range gain | Clarity surround | light operator tables) for `fp` with `masks` (their local adjustments' terms). The crystal
+/// mask terms | light operator tables) for `fp` with `masks` (their local adjustments' terms). The crystal
 /// grain's tables go after `aux` in the kernel's buffer ([`crate::render`] copies them there).
 ///
 /// `deep`: the kernel writes float samples, as the pipeline's `finish_deep` does.
@@ -230,14 +216,6 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
     let mask_off = aux.len();
     for m in masks {
         aux.extend_from_slice(m);
-    }
-    let range_off = aux.len();
-    if let Some(g) = &fp.range_gain {
-        aux.extend_from_slice(g.lut());
-    }
-    let surr_off = aux.len();
-    if let Some(g) = &fp.surround {
-        aux.extend_from_slice(&g.data);
     }
     let light_off = aux.len();
     let light = fp.light.as_ref().map_or(&[][..], |l| &l.ops[..]);
@@ -285,22 +263,11 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
     p.f("EV", fp.ev);
     p.f("AIR", fp.air);
     p.f("AIR_PRE", fp.air_pre);
-    p.f("CON", fp.con);
-    p.b("PER_CHANNEL", fp.per_channel);
-    p.b("RANGE", fp.range_gain.is_some());
-    p.u("RANGE_OFF", range_off as u32);
-    p.b("SURR", fp.surround.is_some());
-    p.u("SURR_OFF", surr_off as u32);
-    p.u("SURR_W", fp.surround.as_ref().map_or(0, |g| g.width) as u32);
-    p.u("SURR_H", fp.surround.as_ref().map_or(0, |g| g.height) as u32);
-    p.fs("WIDE", &lightcraft_pipeline::tone::wide().words());
     p.f("HL", fp.hl);
     p.f("SH", fp.sh);
-    p.fs("HS_ADAPT", &fp.hs_adapt);
     p.f("CLAR", fp.clar);
     p.f("TEX", fp.tex);
     p.f("DEHAZE", fp.dehaze);
-    p.f("DEHAZE_K", lightcraft_pipeline::finish::DEHAZE_STRENGTH);
     p.f("SHARPEN", fp.sharpen);
     p.f("SHARPEN_MASK", fp.sharpen_mask);
     p.f("SHARPEN_LIMIT", fp.sharpen_limit);
@@ -335,8 +302,8 @@ pub fn finish_block(fp: &FinishParams, masks: &[[f32; MASK_TERMS]], present: &Pr
     }
     p.f("SKIN", ops.skin);
     p.fs("BANDH", lightcraft_pipeline::colorops::band_hues());
+    p.fs("VIG_VIEW", &fp.view);
 
-    p.fs("VIEW", &fp.view);
     if let Some(v) = &fp.vig {
         p.b("VIG", true);
         p.f("VIG_AMOUNT", v.amount);

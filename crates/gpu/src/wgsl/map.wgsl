@@ -70,6 +70,25 @@ fn guided_apply(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgr
     dst[i] = b[2u * i] * a[i] + b[2u * i + 1u];
 }
 
+// `clamp_between` (`local::detail_free`): a clamped between b and c, in either order.
+@compute @workgroup_size(256)
+fn clamp_between_k(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
+    let i = lin_index(g, nw);
+    if (i >= pu(0u)) {
+        return;
+    }
+    let lo = min(b[i], c[i]);
+    let hi = max(b[i], c[i]);
+    let v = a[i];
+    if (v < lo) {
+        dst[i] = lo;
+    } else if (v > hi) {
+        dst[i] = hi;
+    } else {
+        dst[i] = v;
+    }
+}
+
 // Cross guided filter (`masks::guided_cross`), a: guide, b: input. P[1] = 0: (guide, input);
 // 1: (guide·input, guide²).
 @compute @workgroup_size(256)
@@ -121,32 +140,7 @@ fn xguided_apply(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workg
     }
 }
 
-// One display-linear channel onto the scene scale (`JpegTone::to_scene`; P[12..19] = p, k, q, scale,
-// and the top's level, scene value and slope).
-fn jpeg_scene(y: f32) -> f32 {
-    if (y <= 0.0) {
-        return 0.0;
-    }
-    if (y > pf(16u)) {
-        return pf(17u) * pow(min(y, 1.0) / pf(16u), pf(18u));
-    }
-    let r = pow(min(y, 1.0), 1.0 / pf(14u));
-    let u = pf(13u) * r / max(1.0 + pf(13u) - r, 1e-6);
-    return pow(u, 1.0 / pf(12u)) * pf(15u);
-}
-
-// `P[o..o + 9]` (row-major) times `c`.
-fn p_mat(o: u32, c: vec3<f32>) -> vec3<f32> {
-    return vec3<f32>(
-        pf(o) * c.x + pf(o + 1u) * c.y + pf(o + 2u) * c.z,
-        pf(o + 3u) * c.x + pf(o + 4u) * c.y + pf(o + 5u) * c.z,
-        pf(o + 6u) * c.x + pf(o + 7u) * c.y + pf(o + 8u) * c.z,
-    );
-}
-
-// White balance: 3×3 matrix (P[1] = has matrix, P[2..11] row-major), clamped at 0. A rendered photo
-// (P[11] set) first goes onto the scene scale, as `JpegTone::expand`: each channel in the wide space
-// (P[19..28] Rec.2020 → wide, P[28..37] back) through the curve's inverse.
+// White balance: 3×3 matrix (P[1] = has matrix, P[2..11] row-major), clamped at 0.
 @compute @workgroup_size(256)
 fn wb_k(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) nw: vec3<u32>) {
     let i = lin_index(g, nw);
@@ -154,10 +148,6 @@ fn wb_k(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) nw
         return;
     }
     var c = rgb_a(i);
-    if (pu(11u) != 0u) {
-        let w = p_mat(19u, c);
-        c = p_mat(28u, vec3<f32>(jpeg_scene(w.x), jpeg_scene(w.y), jpeg_scene(w.z)));
-    }
     if (pu(1u) != 0u) {
         c = vec3<f32>(
             pf(2u) * c.x + pf(3u) * c.y + pf(4u) * c.z,
