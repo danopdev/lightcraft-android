@@ -70,7 +70,7 @@ abstract class CargoNdkBuild : DefaultTask() {
 
     @TaskAction
     fun build() {
-        val targets = abis.get().flatMap { listOf("-t", it) }
+        val targets = abis.get()
         val out = outputDir.get().asFile.absolutePath
         // Reproducible: the library mustn't hold the paths it was built in (panic locations name
         // source files), so the same commit builds byte-identical here, on CI and on F-Droid's
@@ -80,14 +80,20 @@ abstract class CargoNdkBuild : DefaultTask() {
             "--remap-path-prefix=${File(workspaceDir.get()).absolutePath}=/lightcraft",
             "--remap-path-prefix=$cargoHome=/cargo",
         )
-        execOperations.exec {
-            workingDir(workspaceDir.get())
-            environment("ANDROID_NDK_HOME", ndkDir.get())
-            environment("CARGO_ENCODED_RUSTFLAGS", remap.joinToString("\u001f"))
-            commandLine(
-                listOf(cargo.get(), "ndk") + targets +
-                    listOf("--platform", apiLevel.get().toString(), "-o", out, "build", "--release", "--locked", "-p", "lightcraft-android", "--lib"),
-            )
+        for (abi in targets) {
+            // NEON is part of the arm64-v8a baseline; keep it optional for 32-bit ARM devices.
+            val rustflags = remap + if (abi == "arm64-v8a") listOf("-C", "target-feature=+neon") else emptyList()
+            execOperations.exec {
+                workingDir(workspaceDir.get())
+                environment("ANDROID_NDK_HOME", ndkDir.get())
+                environment("CARGO_ENCODED_RUSTFLAGS", rustflags.joinToString("\u001f"))
+                commandLine(
+                    listOf(
+                        cargo.get(), "ndk", "-t", abi, "--platform", apiLevel.get().toString(), "-o", out,
+                        "build", "--release", "--locked", "-p", "lightcraft-android", "--lib",
+                    ),
+                )
+            }
         }
     }
 }
